@@ -1,4 +1,4 @@
-name: Build APK v39
+name: Build APK v40
 on: [push, workflow_dispatch]
 
 jobs:
@@ -33,5 +33,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aqarat-Roya-v39-APK
-          path: Aqarat-Roya-v39.apk
+          name: Aqarat-Roya-v40-APK
+          path: Aqarat-Roya-v40.apk
