@@ -1,58 +1,92 @@
-name: Build Nuh Quran v9 APK
+name: Build Android APK
 
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-      - name: Extract ZIP if present
-        run: |
-          Z=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
-          [ -n "$Z" ] && unzip -o "$Z" -x ".github/*" || true
-
-      - name: Download Uthmani Font & Adhan MP3
-        run: |
-          mkdir -p www/fonts www/audio
-          curl -fSL "https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.woff2" -o www/fonts/UthmanicHafs1Ver18.woff2 || true
-          curl -fSL "https://cdn.aladhan.com/audio/adhans/a1.mp3" -o www/audio/adhan.mp3 || true
-
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install & Add Android
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare web assets
+        run: npm run prepare-web
+
+      - name: Add and sync Android platform
         run: |
-          npm install
-          rm -rf android
-          npx cap add android
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
           npx cap sync android
 
-      - name: Permissions, Icons & Adhan Sound
+      - name: Configure Android permissions and icon
         run: |
-          python3 -c 'p="android/app/src/main/AndroidManifest.xml";s=open(p).read();ps=["RECORD_AUDIO","MODIFY_AUDIO_SETTINGS","POST_NOTIFICATIONS","SCHEDULE_EXACT_ALARM","USE_EXACT_ALARM","RECEIVE_BOOT_COMPLETED","WAKE_LOCK","VIBRATE","ACCESS_COARSE_LOCATION","ACCESS_FINE_LOCATION"];t="\n".join("<uses-permission android:name=\"android.permission."+x+"\" />" for x in ps if x not in s);q="<queries><intent><action android:name=\"android.speech.RecognitionService\" /></intent><intent><action android:name=\"android.intent.action.TTS_SERVICE\" /></intent></queries>";s=s.replace("<application",(t+"\n"+q if "RecognitionService" not in s else t)+"\n<application",1);open(p,"w").write(s)'
-          mkdir -p android/app/src/main/res/raw android/app/src/main/res/drawable
-          [ -s www/audio/adhan.mp3 ] && cp www/audio/adhan.mp3 android/app/src/main/res/raw/adhan.mp3 || true
-          rm -rf android/app/src/main/res/mipmap-anydpi-v26
-          for d in android/app/src/main/res/mipmap-*; do cp www/icon-192.png "$d/ic_launcher.png" 2>/dev/null || true; cp www/icon-192.png "$d/ic_launcher_round.png" 2>/dev/null || true; done
-          [ -f www/icon-192.png ] && cp www/icon-192.png android/app/src/main/res/drawable/ic_stat_icon_config_sample.png || true
+          node << 'EOF'
+          const fs = require('fs');
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          let xml = fs.readFileSync(manifestPath, 'utf8');
 
-      - name: Build APK
+          const perms = [
+            'android.permission.INTERNET',
+            'android.permission.RECORD_AUDIO',
+            'android.permission.MODIFY_AUDIO_SETTINGS',
+            'android.permission.READ_MEDIA_VIDEO',
+            'android.permission.READ_MEDIA_AUDIO',
+            'android.permission.READ_MEDIA_IMAGES',
+            'android.permission.READ_EXTERNAL_STORAGE',
+            'android.permission.WRITE_EXTERNAL_STORAGE'
+          ];
+
+          const missing = perms
+            .filter(p => !xml.includes(p))
+            .map(p => `    <uses-permission android:name="${p}" />`)
+            .join('\n');
+
+          if (missing) {
+            xml = xml.replace('<application', missing + '\n\n    <application');
+          }
+          if (!xml.includes('usesCleartextTraffic')) {
+            xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"');
+          }
+          fs.writeFileSync(manifestPath, xml, 'utf8');
+
+          const resBase = 'android/app/src/main/res';
+          for (const dir of ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']) {
+            const target = `${resBase}/${dir}`;
+            if (fs.existsSync(target) && fs.existsSync('icon-512.png')) {
+              fs.copyFileSync('icon-512.png', `${target}/ic_launcher.png`);
+              fs.copyFileSync('icon-512.png', `${target}/ic_launcher_round.png`);
+              fs.copyFileSync('icon-512.png', `${target}/ic_launcher_foreground.png`);
+            }
+          }
+          console.log('AndroidManifest and icons configured.');
+          EOF
+
+      - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
         with:
-          name: nuh-quran-v9-apk
+          name: Deng-u-Zhernus-Studio-v4-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
