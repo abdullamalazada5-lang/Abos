@@ -23,11 +23,60 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Auto-extract ZIP and verify project files
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do
+            echo "Extracting $z..."
+            unzip -o "$z" -x ".github/*" -d _extracted
+            cp -rf _extracted/* . 2>/dev/null || true
+          done
+
+          if [ ! -f "index.html" ]; then
+            FOUND=$(find . -maxdepth 3 -name "index.html" -not -path "./www/*" -not -path "./android/*" | head -n 1)
+            if [ -n "$FOUND" ]; then
+              SRC_DIR=$(dirname "$FOUND")
+              echo "Found index.html in $SRC_DIR"
+              cp -rf "$SRC_DIR"/* . 2>/dev/null || true
+            fi
+          fi
+          rm -rf _extracted
+
+          if [ ! -f "index.html" ]; then
+            echo "ERROR: index.html not found! Upload index.html or the ZIP file to the repo root."
+            exit 1
+          fi
+
+          node -e '
+          const fs = require("fs");
+          if (!fs.existsSync("package.json")) {
+            fs.writeFileSync("package.json", JSON.stringify({
+              name: "deng-u-zhernus-studio-v4",
+              version: "4.0.0",
+              private: true,
+              dependencies: { "@capacitor/core": "6.1.2", "@capacitor/android": "6.1.2" },
+              devDependencies: { "@capacitor/cli": "6.1.2" }
+            }, null, 2));
+          }
+          if (!fs.existsSync("capacitor.config.json")) {
+            fs.writeFileSync("capacitor.config.json", JSON.stringify({
+              appId: "com.dengzhernus.studiopro",
+              appName: "دەنگ و ژێرنووس AI",
+              webDir: "www",
+              android: { allowMixedContent: true, backgroundColor: "#060912" }
+            }, null, 2));
+          }
+          '
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
       - name: Prepare web assets
-        run: npm run prepare-web
+        run: |
+          mkdir -p www
+          for f in index.html manifest.json sw.js icon-192.png icon-512.png; do
+            if [ -f "$f" ]; then cp "$f" www/; fi
+          done
 
       - name: Add and sync Android platform
         run: |
@@ -38,46 +87,40 @@ jobs:
 
       - name: Configure Android permissions and icon
         run: |
-          node << 'EOF'
-          const fs = require('fs');
-          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
-          let xml = fs.readFileSync(manifestPath, 'utf8');
-
+          node -e '
+          const fs = require("fs");
+          const manifestPath = "android/app/src/main/AndroidManifest.xml";
+          let xml = fs.readFileSync(manifestPath, "utf8");
           const perms = [
-            'android.permission.INTERNET',
-            'android.permission.RECORD_AUDIO',
-            'android.permission.MODIFY_AUDIO_SETTINGS',
-            'android.permission.READ_MEDIA_VIDEO',
-            'android.permission.READ_MEDIA_AUDIO',
-            'android.permission.READ_MEDIA_IMAGES',
-            'android.permission.READ_EXTERNAL_STORAGE',
-            'android.permission.WRITE_EXTERNAL_STORAGE'
+            "android.permission.INTERNET",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.MODIFY_AUDIO_SETTINGS",
+            "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.READ_MEDIA_AUDIO",
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.WRITE_EXTERNAL_STORAGE"
           ];
-
           const missing = perms
             .filter(p => !xml.includes(p))
-            .map(p => `    <uses-permission android:name="${p}" />`)
-            .join('\n');
-
-          if (missing) {
-            xml = xml.replace('<application', missing + '\n\n    <application');
+            .map(p => "    <uses-permission android:name=\"" + p + "\" />")
+            .join("\n");
+          if (missing) xml = xml.replace("<application", missing + "\n\n    <application");
+          if (!xml.includes("usesCleartextTraffic")) {
+            xml = xml.replace("<application", "<application android:usesCleartextTraffic=\"true\"");
           }
-          if (!xml.includes('usesCleartextTraffic')) {
-            xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"');
-          }
-          fs.writeFileSync(manifestPath, xml, 'utf8');
+          fs.writeFileSync(manifestPath, xml, "utf8");
 
-          const resBase = 'android/app/src/main/res';
-          for (const dir of ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']) {
-            const target = `${resBase}/${dir}`;
-            if (fs.existsSync(target) && fs.existsSync('icon-512.png')) {
-              fs.copyFileSync('icon-512.png', `${target}/ic_launcher.png`);
-              fs.copyFileSync('icon-512.png', `${target}/ic_launcher_round.png`);
-              fs.copyFileSync('icon-512.png', `${target}/ic_launcher_foreground.png`);
+          const resBase = "android/app/src/main/res";
+          for (const dir of ["mipmap-mdpi","mipmap-hdpi","mipmap-xhdpi","mipmap-xxhdpi","mipmap-xxxhdpi"]) {
+            const target = resBase + "/" + dir;
+            if (fs.existsSync(target) && fs.existsSync("icon-512.png")) {
+              fs.copyFileSync("icon-512.png", target + "/ic_launcher.png");
+              fs.copyFileSync("icon-512.png", target + "/ic_launcher_round.png");
+              fs.copyFileSync("icon-512.png", target + "/ic_launcher_foreground.png");
             }
           }
-          console.log('AndroidManifest and icons configured.');
-          EOF
+          '
 
       - name: Build Debug APK
         run: |
